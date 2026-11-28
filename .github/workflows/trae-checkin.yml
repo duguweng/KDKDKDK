@@ -1,0 +1,50 @@
+name: Trae 每日签到
+
+on:
+  schedule:
+    # 每天 01:00 UTC（北京时间 09:00）
+    - cron: "0 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trae-checkin
+  cancel-in-progress: false
+
+jobs:
+  checkin:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 准备 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 登录续期并领取积分
+        env:
+          TRAE_AUTH: ${{ secrets.TRAE_AUTH }}
+        run: node trae-checkin/checkin.mjs
+
+      # refreshToken 每次续期都会轮换，旧的会被 Trae 作废。
+      # 这里把新凭据写回 Secret，保证下一天还能用。
+      # 需要一个有本仓库 Secrets 写权限的 PAT，存为 Secret：GH_PAT
+      - name: 回写轮换后的凭据
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          f="$RUNNER_TEMP/trae-auth.json"
+          [ -f "$f" ] || exit 0
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::缺少 GH_PAT，无法回写轮换后的 TRAE_AUTH，下次运行可能失败"
+            rm -f "$f"
+            exit 0
+          fi
+          gh secret set TRAE_AUTH --repo "$GITHUB_REPOSITORY" < "$f"
+          rm -f "$f"
